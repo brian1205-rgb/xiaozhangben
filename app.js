@@ -12,7 +12,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 const STORE_KEY = 'xiaozhangben:v1'; // 舊版（1.x）存在手機裡的資料
-const APP_VERSION = '2.7.0';
+const APP_VERSION = '2.8.0';
 // 1.2.0 起支出分類分成「主分類 + 次分類」，資料格式 version 2（舊資料自動轉換）。
 // 1.1.0 起只記支出。舊版的收入／轉帳記錄仍保留在資料與備份檔中，只是不顯示。
 
@@ -792,9 +792,9 @@ function dueCard() {
 }
 
 // 給表單用：「主分類 › 次分類」的選項
-function catOptions() {
+function catOptions(d = data) {
   const out = [];
-  for (const c of data.categories.expense) {
+  for (const c of d.categories.expense) {
     out.push({ value: c.id, label: `${c.icon} ${c.name}` });
     for (const s of c.subs) out.push({ value: `${c.id}|${s.id}`, label: `　${c.name} › ${s.name}` });
   }
@@ -802,7 +802,7 @@ function catOptions() {
 }
 const splitCat = (v) => { const [c, s] = String(v || '').split('|'); return { categoryId: c || null, subCategoryId: s || null }; };
 const catValue = (o) => (o?.categoryId ? (o.subCategoryId ? `${o.categoryId}|${o.subCategoryId}` : o.categoryId) : (data.categories.expense[0]?.id ?? ''));
-const accOpts = () => data.accounts.map((a) => ({ value: a.id, label: `${a.icon} ${a.name}${a.last4 ? `（${a.last4}）` : ''}` }));
+const accOpts = (d = data) => d.accounts.map((a) => ({ value: a.id, label: `${a.icon} ${a.name}${a.last4 ? `（${a.last4}）` : ''}` }));
 
 function editRecurring(r) {
   openForm({
@@ -1163,7 +1163,7 @@ function viewSettings() {
       ${importBatches().map((b) => `<div class="row member-row"><span class="tx-main"><span>${esc(new Date(b.at).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' }))} 匯入 ${b.n} 筆 · $${fmt(b.sum)}</span><span class="tx-sub">記錄日期 ${esc(md(b.from))}${b.to !== b.from ? ` ～ ${esc(md(b.to))}` : ''}</span></span>
         <button class="text-btn danger" data-action="import-undo" data-id="${esc(b.id)}">刪除這批</button></div>`).join('')}
     </div>
-    <p class="hint">Excel 第一列是欄位名稱：日期、金額、主分類、次分類、付款方式、備註（信用卡可再加「卡號末四碼」，用來分辨主卡、附卡）。上傳後會先預覽，可以修改分類和付款方式，確認後才會存進目前這本帳本。匯錯了可以在這裡整批刪掉。</p>
+    <p class="hint">Excel 第一列是欄位名稱：日期、金額、主分類、次分類、付款方式、備註（信用卡可再加「卡號末四碼」，用來分辨主卡、附卡）。${hasFamilyLedger() ? '有家用帳本時可再加「是否為公款」：填「是」的匯入家用帳本，空白的匯入個人帳本（跟現在看的是哪本無關）。' : ''}上傳後會先預覽，可以修改分類、付款方式和要放哪本帳本，確認後才會存進帳本。匯錯了可以在這裡整批刪掉。</p>
     </section>
     <section class="group"><h2>資料備份（目前這本帳本）</h2><div class="rows">
       <button class="row" data-action="export-json"><span>匯出備份檔</span><span class="row-val">.json ›</span></button>
@@ -1880,8 +1880,10 @@ function newApiKey() {
   return btoa(String.fromCharCode(...a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 const IMPORT_HEAD = ['日期', '金額', '主分類', '次分類', '付款方式', '備註'];
-// 有填末四碼的卡時，Excel 多一欄「卡號末四碼」
-const importHead = (d) => (d.accounts.some((a) => a.last4) ? [...IMPORT_HEAD, '卡號末四碼'] : IMPORT_HEAD);
+// 有填末四碼的卡時，Excel 多一欄「卡號末四碼」；有家用帳本時再多一欄「是否為公款」
+const hasFamilyLedger = () => cloud.ledgers.some((l) => l.type === 'family');
+const importHead = (d) => [...IMPORT_HEAD, ...(d.accounts.some((a) => a.last4) ? ['卡號末四碼'] : []), ...(hasFamilyLedger() ? ['是否為公款'] : [])];
+const PUB_RULE = '是否為公款：一律留空白（我會自己把家用的消費填「是」：填「是」匯入家用帳本，空白匯入個人帳本）';
 const cardAccName = (d) => (d.accounts.find((a) => a.name.includes('信用卡')) || d.accounts.find((a) => a.last4) || d.accounts[0])?.name || '信用卡';
 const cardAccs = (d) => d.accounts.filter((a) => a.last4);
 // 給 AI 的「付款方式」填法：有填末四碼的卡，依帳單上每筆的卡號末四碼對應
@@ -1905,6 +1907,7 @@ function apiPayload(d, meta) {
         ? '付款方式請用 accounts 裡的名稱；信用卡帳單依每筆消費的卡號末四碼對應 cards 裡的 account，並多一欄「卡號末四碼」填這 4 個數字'
         : `付款方式請用 accounts 裡的名稱（信用卡帳單填「${cardAccName(d)}」）`,
       '日期格式 YYYY/MM/DD；金額填正數（新台幣）；退款、繳款、利息不是消費，不要放進明細',
+      ...(hasFamilyLedger() ? ['「是否為公款」欄一律留空白：使用者會自己把家用的消費填「是」（填「是」匯入家用帳本，空白匯入個人帳本）'] : []),
     ],
   };
 }
@@ -1981,7 +1984,8 @@ ${cats}
    - 金額：正數，新台幣（外幣消費用帳單上的台幣金額）
    - 主分類、次分類：只能用上面清單裡的名稱；沒有適合的次分類就空白
    - ${accRule(data)}
-   - 備註：商店名稱或消費說明
+   - 備註：商店名稱或消費說明${hasFamilyLedger() ? `
+   - ${PUB_RULE}` : ''}
    - 退款、繳款、利息、年費折抵等不是一般消費的項目不要放進去，另外列出來給我看
 3. 如果你不能直接產生 .xlsx 檔，就用上面的欄位輸出一個表格（或 CSV 文字），我會自己貼到 Excel 或 Google 試算表。
 4. 最後列出你不確定分類的項目，讓我檢查。${key ? `
@@ -2008,8 +2012,22 @@ const IMPORT_COLS = {
   acc: ['付款方式', '帳戶', '付款'],
   note: ['備註', '說明', '摘要', '消費明細', '商店', '商店名稱', '項目'],
   card: ['卡號末四碼', '末四碼', '卡號', '卡號後四碼', '後四碼', '卡片末四碼'],
+  pub: ['是否為公款', '是否公款', '公款', '家用'],
 };
-let imp = null; // 匯入預覽中的資料 { rows, fileName }
+let imp = null; // 匯入預覽中的資料 { rows, fileName, fam }
+
+// 每一筆要匯入到哪本帳本：「是否為公款」填「是」→ 家用帳本，空白 → 個人帳本（跟現在看的是哪本無關）
+const personalId = () => 'p_' + cloud.user.uid;
+const familyId = () => (activeLedger()?.type === 'family' ? cloud.activeId : cloud.ledgers.find((l) => l.type === 'family')?.id) || null;
+const isPubVal = (v) => v === true || /^(是|y|yes|v|true|1|公款|家用|✓|✔|○)$/i.test(String(v ?? '').trim());
+const bookData = (lid) => (lid === cloud.activeId ? data : books.get(lid)?.data);
+const bookReady = (lid) => { const b = books.get(lid); return !!(b && b.gotMeta && b.gotTxs); };
+const impLedger = (lid) => cloud.ledgers.find((l) => l.id === lid);
+let impHave = new Map(); // 帳本id → 已有的「日期|金額」（找可能重複的記錄）
+function haveSet(lid) {
+  if (!impHave.has(lid)) impHave.set(lid, new Set(bookData(lid).txs.filter((t) => t.type === 'expense').map((t) => `${t.date}|${round2(t.amount)}`)));
+  return impHave.get(lid);
+}
 
 const validYMD = (y, m, d) => {
   const dt = new Date(y, m - 1, d);
@@ -2033,14 +2051,14 @@ function parseImportDate(v, X) {
 }
 const parseImportAmount = (v) => round2(typeof v === 'number' ? v : Number(String(v ?? '').replace(/NT\$?|[,\s$元＄]/gi, '')));
 
-// 依名稱找分類（主分類欄也可以寫「飲食 › 早餐」）
-function resolveCat(mainName, subName) {
+// 依名稱找分類（主分類欄也可以寫「飲食 › 早餐」）；d 是要匯入的那本帳本
+function resolveCat(mainName, subName, d = data) {
   const mn = String(mainName ?? '').trim(), sn = String(subName ?? '').trim();
-  const cats = data.categories.expense;
+  const cats = d.categories.expense;
   let c = mn ? cats.find((x) => x.name === mn) : null;
   if (!c && mn && !sn) {
     const parts = mn.split(/\s*[›>/／]\s*/);
-    if (parts.length === 2) return resolveCat(parts[0], parts[1]);
+    if (parts.length === 2) return resolveCat(parts[0], parts[1], d);
   }
   if (!c && !mn && sn) { const hits = cats.filter((x) => x.subs.some((s) => s.name === sn)); if (hits.length === 1) c = hits[0]; }
   if (!c) return { val: '', err: mn ? `找不到主分類「${mn}」，請選擇分類` : '沒有填主分類，請選擇分類' };
@@ -2051,26 +2069,57 @@ function resolveCat(mainName, subName) {
 }
 // 卡號欄可能是「1234」「****-****-****-1234」「4311********1234」，取最後 4 個數字
 const last4Of = (v) => (String(v ?? '').replace(/\s/g, '').match(/(\d{4})\D*$/) || [])[1] || '';
-function resolveAcc(name, defId, card) {
+const accNameIn = (d, id) => d.accounts.find((a) => a.id === id)?.name ?? '（已刪除帳戶）';
+function resolveAcc(name, defId, card, d = data) {
   const n = String(name ?? '').trim();
   const c4 = last4Of(card);
   if (c4) {
-    const byCard = data.accounts.find((a) => a.last4 === c4);
+    const byCard = d.accounts.find((a) => a.last4 === c4);
     if (byCard) return { id: byCard.id };
+    // 這本帳本沒填這張卡的末四碼：用別本帳本裡同一張卡的名稱找（例如個人帳本填了，家用帳本有同名的卡）
+    for (const b of books.values()) {
+      const o = b.data.accounts.find((a) => a.last4 === c4);
+      const same = o && d.accounts.find((a) => a.name === o.name);
+      if (same) return { id: same.id };
+    }
   }
   const miss = c4 ? `找不到末四碼 ${c4} 的付款方式，` : '';
-  if (!n) return { id: defId, ...(miss ? { warn: `${miss}先用「${accName(defId)}」` } : {}) };
-  const exact = data.accounts.find((a) => a.name === n);
+  if (!n) return { id: defId, ...(miss ? { warn: `${miss}先用「${accNameIn(d, defId)}」` } : {}) };
+  const exact = d.accounts.find((a) => a.name === n);
   if (exact) return { id: exact.id, ...(miss ? { warn: `${miss}先用付款方式欄的「${n}」` } : {}) };
   const n4 = last4Of(n);
-  const byName4 = n4 && data.accounts.find((a) => a.last4 === n4);
+  const byName4 = n4 && d.accounts.find((a) => a.last4 === n4);
   if (byName4) return { id: byName4.id };
-  const near = data.accounts.filter((a) => a.name && (n.includes(a.name) || a.name.includes(n)));
+  const near = d.accounts.filter((a) => a.name && (n.includes(a.name) || a.name.includes(n)));
   if (near.length === 1) return { id: near[0].id };
-  return { id: defId, warn: `找不到付款方式「${n}」，先用「${accName(defId)}」` };
+  return { id: defId, warn: `找不到付款方式「${n}」，先用「${accNameIn(d, defId)}」` };
 }
-const defaultImportAcc = () => (data.accounts.find((a) => a.name.includes('信用卡')) || findAcc(data.prefs.lastAccountId) || data.accounts[0])?.id || '';
-const rowOk = (r) => !!(r.date && r.amount > 0 && r.catVal && findAcc(r.accId));
+const defaultImportAcc = (d = data) => (d.accounts.find((a) => a.name.includes('信用卡')) || d.accounts.find((a) => a.id === d.prefs?.lastAccountId) || d.accounts[0])?.id || '';
+const rowOk = (r) => !!(r.lid && r.date && r.amount > 0 && r.catVal && bookData(r.lid)?.accounts.some((a) => a.id === r.accId));
+
+// 決定這筆放哪本帳本，並用那本帳本的分類、付款方式重新對應
+// from：從哪本帳本換過來（預覽時切換「個人／公款」），會沿用目前選的分類和付款方式名稱
+function placeRow(r, from) {
+  r.lid = r.pub ? familyId() : personalId();
+  r.ledgerErr = r.pub && !r.lid ? '還沒有家用帳本，公款的記錄不能匯入（要記到個人帳本請按「👤 個人」）' : '';
+  if (!r.lid) { Object.assign(r, { catVal: '', catErr: '', accId: '', warns: [], dup: false }); return; }
+  const d = bookData(r.lid);
+  const od = from && bookData(from);
+  let cat, acc;
+  if (od) {
+    const { categoryId, subCategoryId } = splitCat(r.catVal);
+    const c = od.categories.expense.find((x) => x.id === categoryId);
+    const s = c?.subs.find((x) => x.id === subCategoryId);
+    cat = c ? resolveCat(c.name, s?.name || '', d) : resolveCat(r.raw.cat, r.raw.sub, d);
+    const a = od.accounts.find((x) => x.id === r.accId);
+    acc = resolveAcc(a ? a.name : r.raw.acc, defaultImportAcc(d), a?.last4 || r.raw.card, d);
+  } else {
+    cat = resolveCat(r.raw.cat, r.raw.sub, d);
+    acc = resolveAcc(r.raw.acc, defaultImportAcc(d), r.raw.card, d);
+  }
+  Object.assign(r, { catVal: cat.val, catErr: cat.err || '', accId: acc.id, warns: [cat.warn, acc.warn].filter(Boolean) });
+  r.dup = !!r.date && r.amount > 0 && haveSet(r.lid).has(`${r.date}|${r.amount}`);
+}
 
 async function readImportFile(file) {
   const X = await loadXLSX();
@@ -2104,18 +2153,19 @@ async function readImportFile(file) {
 }
 
 async function startImport(file) {
-  if (!data.accounts.length) { notice('還沒有付款方式', '請先到「付款」新增付款方式，再匯入。'); return; }
+  const pid = personalId(), fid = familyId();
+  if (!bookReady(pid) || (fid && !bookReady(fid))) { notice('帳本還在載入', '請等幾秒鐘再匯入一次。'); return; }
+  if (!bookData(pid).accounts.length) { notice('還沒有付款方式', '請先到個人帳本的「付款」新增付款方式，再匯入。'); return; }
   let got;
   try { got = await readImportFile(file); } catch (e) {
     console.error(e);
     notice('無法讀取這個檔案', navigator.onLine ? '請確認是 Excel（.xlsx）或 CSV 檔。' : '第一次匯入需要網路（要下載讀取 Excel 的程式），請連上網路再試一次。');
     return;
   }
-  if (!got) { notice('找不到欄位名稱', '第一列要有欄位名稱，至少要有「日期」和「金額」。\n建議的欄位：日期、金額、主分類、次分類、付款方式、備註。\n可以在「設定」下載 Excel 範本。'); return; }
+  if (!got) { notice('找不到欄位名稱', '第一列要有欄位名稱，至少要有「日期」和「金額」。\n建議的欄位：日期、金額、主分類、次分類、付款方式、備註、是否為公款。\n可以在「設定」下載 Excel 範本。'); return; }
   const { X, col, rows: raw } = got;
   const cell = (r, f) => (col[f] == null ? '' : r[col[f]]);
-  const defAcc = defaultImportAcc();
-  const have = new Set(data.txs.filter((t) => t.type === 'expense').map((t) => `${t.date}|${round2(t.amount)}`));
+  impHave = new Map();
   const rows = [];
   for (const r of raw) {
     if (!r.some((v) => String(v ?? '').trim() !== '')) continue;
@@ -2124,41 +2174,50 @@ async function startImport(file) {
     if (rows.length >= 2000) break;
     const date = parseImportDate(cell(r, 'date'), X);
     const amount = parseImportAmount(cell(r, 'amount'));
-    const cat = resolveCat(cell(r, 'cat'), cell(r, 'sub'));
-    const acc = resolveAcc(cell(r, 'acc'), defAcc, cell(r, 'card'));
     const errs = [];
     if (!date) errs.push(`日期看不懂「${String(cell(r, 'date') ?? '')}」`);
     if (!(amount > 0)) errs.push(amount < 0 ? '金額是負的（退款？）預設不匯入，要記請自己在 App 處理' : `金額看不懂「${String(cell(r, 'amount') ?? '')}」`);
     const row = {
-      i: rows.length, date, amount, note: String(cell(r, 'note') ?? '').trim().slice(0, 100),
-      catVal: cat.val, accId: acc.id, errs, catErr: cat.err || '', warns: [cat.warn, acc.warn].filter(Boolean),
-      dup: !!date && amount > 0 && have.has(`${date}|${amount}`),
+      i: rows.length, date, amount, note: String(cell(r, 'note') ?? '').trim().slice(0, 100), errs,
+      pub: isPubVal(cell(r, 'pub')),
+      raw: { cat: cell(r, 'cat'), sub: cell(r, 'sub'), acc: cell(r, 'acc'), card: cell(r, 'card') },
     };
+    placeRow(row);
     row.on = rowOk(row) && !row.dup && !errs.length;
     rows.push(row);
   }
   if (!rows.length) { notice('檔案裡沒有資料', '找到欄位名稱了，但下面沒有任何一筆記錄。'); return; }
-  imp = { rows, fileName: file.name };
+  imp = { rows, fileName: file.name, fam: !!fid };
   renderImport();
   openLayer('modal');
 }
 
+// 預覽要不要顯示「個人／公款」切換：有家用帳本，或檔案裡有公款的記錄
+const impShowLed = () => imp.fam || imp.rows.some((r) => r.pub);
+const ledShort = (lid) => { const l = impLedger(lid); return l ? ledgerLabel(l) : '🏠 公款'; };
+
 function impRowHtml(r) {
   const ok = rowOk(r) && !r.errs.length;
+  const d = r.lid ? bookData(r.lid) : null;
   const opt = (list, v) => list.map((o) => `<option value="${esc(o.value)}"${o.value === v ? ' selected' : ''}>${esc(o.label)}</option>`).join('');
   const tips = [
     ...r.errs.map((m) => `<b class="bad">✕ ${esc(m)}</b>`),
+    r.ledgerErr ? `<b class="bad">✕ ${esc(r.ledgerErr)}</b>` : '',
     r.catErr ? `<b class="bad">✕ ${esc(r.catErr)}</b>` : '',
-    r.dup ? '<b class="dup">⚠ 可能重複：帳本裡已有同一天、同金額的記錄</b>' : '',
+    r.dup ? `<b class="dup">⚠ 可能重複：${esc(ledShort(r.lid))}帳本裡已有同一天、同金額的記錄</b>` : '',
     ...r.warns.map((m) => `<span>⚠ ${esc(m)}</span>`),
   ].filter(Boolean).join('');
+  const led = impShowLed()
+    ? `<button class="imp-led${r.pub ? ' pub' : ''}" data-action="import-pub" data-i="${r.i}" title="按一下切換：個人支出／公款（家用）">${esc(r.pub ? ledShort(r.lid) : '👤 個人')}</button>`
+    : '';
   return `<div class="imp-row${ok ? '' : ' bad'}${r.on ? '' : ' off'}">
     <label class="imp-chk"><input type="checkbox" data-imp="on" data-i="${r.i}"${r.on ? ' checked' : ''}${ok ? '' : ' disabled'} aria-label="匯入這筆"></label>
     <span class="imp-date">${r.date ? esc(r.date.replace(/-/g, '/')) : '日期？'}</span>
     <span class="imp-note">${esc(r.note || '（沒有備註）')}</span>
     <span class="imp-amt">${r.amount > 0 ? '$' + fmt(r.amount) : esc(String(r.amount || '金額？'))}</span>
-    <select class="imp-cat${r.catVal ? '' : ' need'}" data-imp="cat" data-i="${r.i}" aria-label="分類">${r.catVal ? '' : '<option value="" selected>請選擇分類</option>'}${opt(catOptions(), r.catVal)}</select>
-    <select class="imp-acc" data-imp="acc" data-i="${r.i}" aria-label="付款方式">${opt(accOpts(), r.accId)}</select>
+    ${led}
+    <select class="imp-cat${r.catVal ? '' : ' need'}" data-imp="cat" data-i="${r.i}" aria-label="分類"${d ? '' : ' disabled'}>${r.catVal ? '' : '<option value="" selected>請選擇分類</option>'}${d ? opt(catOptions(d), r.catVal) : ''}</select>
+    <select class="imp-acc" data-imp="acc" data-i="${r.i}" aria-label="付款方式"${d ? '' : ' disabled'}>${d ? opt(accOpts(d), r.accId) : ''}</select>
     ${tips ? `<span class="imp-tip">${tips}</span>` : ''}
   </div>`;
 }
@@ -2168,10 +2227,15 @@ function renderImport() {
   const sel = rows.filter((r) => r.on);
   const nBad = rows.filter((r) => !rowOk(r) || r.errs.length).length;
   const nDup = rows.filter((r) => r.dup).length;
-  const where = activeLedger() ? ledgerLabel(activeLedger()) : '目前的帳本';
+  const showLed = impShowLed();
+  // 依帳本分組的合計
+  const per = [personalId(), familyId()].filter(Boolean).map((lid) => { const rs = sel.filter((r) => r.lid === lid); return { lid, n: rs.length, sum: sumAmt(rs) }; });
+  const where = esc(ledShort(personalId()));
+  // 「付款方式全部改成」：用名稱對應，每本帳本各自找同名的付款方式
+  const accNames = [...new Set([personalId(), ...(showLed ? [familyId()] : [])].filter(Boolean).flatMap((lid) => bookData(lid).accounts.map((a) => a.name)))];
   const card = $('#modal .import-card');
   const sc = card ? card.scrollTop : 0;
-  $('#modal').innerHTML = `<div class="modal-card import-card" role="dialog" aria-modal="true" aria-label="匯入 Excel">
+  $('#modal').innerHTML = `<div class="modal-card import-card${showLed ? ' has-led' : ''}" role="dialog" aria-modal="true" aria-label="匯入 Excel">
     <div class="modal-head">
       <button class="text-btn" data-action="close-layer">取消</button>
       <h3>匯入 Excel</h3>
@@ -2180,31 +2244,50 @@ function renderImport() {
     <div class="form-body">
       <div class="export-sum imp-sum">
         <div>${esc(imp.fileName)} · 共 ${rows.length} 筆</div>
-        <div>勾選 <b>${sel.length}</b> 筆，合計 <b>$${fmt(sumAmt(sel))}</b>，匯入到 ${esc(where)}</div>
+        <div>勾選 <b>${sel.length}</b> 筆，合計 <b>$${fmt(sumAmt(sel))}</b>${showLed ? '' : `，匯入到 ${where}`}</div>
+        ${showLed ? `<div class="imp-per">${per.map((p) => `<span>${esc(ledShort(p.lid))}：${p.n} 筆 $${fmt(p.sum)}</span>`).join('')}</div>` : ''}
       </div>
+      ${showLed ? '<p class="hint imp-led-hint">「是否為公款」填「是」的匯入家用帳本，空白的匯入個人帳本；按每筆的「👤 個人／🏠 家用」可以切換。</p>' : ''}
       <div class="imp-tools">
-        <label class="sf"><span>付款方式全部改成</span><select id="impAllAcc"><option value="">選擇…</option>${accOpts().map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')}</select></label>
+        <label class="sf"><span>付款方式全部改成</span><select id="impAllAcc"><option value="">選擇…</option>${accNames.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select></label>
         <button class="text-btn" data-action="import-all" data-on="1">全選</button>
         <button class="text-btn" data-action="import-all" data-on="">全不選</button>
+        ${showLed ? '<button class="text-btn" data-action="import-pub-all" data-pub="">全部個人</button><button class="text-btn" data-action="import-pub-all" data-pub="1">全部公款</button>' : ''}
       </div>
       ${nBad ? `<p class="imp-msg bad">有 ${nBad} 筆需要處理（紅色）：分類可以直接在下面選；日期或金額有問題的請改 Excel 再上傳。</p>` : ''}
       ${nDup ? `<p class="imp-msg">有 ${nDup} 筆跟帳本裡同一天、同金額的記錄一樣，可能已經記過，預設不匯入；確定要匯入請自己勾選。</p>` : ''}
-      <div class="imp-cols"><span></span><span>日期</span><span>備註</span><span>金額</span><span>分類</span><span>付款方式</span></div>
+      <div class="imp-cols"><span></span><span>日期</span><span>備註</span><span>金額</span>${showLed ? '<span>帳本</span>' : ''}<span>分類</span><span>付款方式</span></div>
       <div class="imp-list">${rows.map(impRowHtml).join('')}</div>
-      <button class="btn-block" data-action="import-do"${sel.length ? '' : ' disabled'}>匯入 ${sel.length} 筆到 ${esc(where)}</button>
+      <button class="btn-block" data-action="import-do"${sel.length ? '' : ' disabled'}>匯入 ${sel.length} 筆${showLed ? '' : `到 ${where}`}</button>
     </div>
   </div>`;
   const nc = $('#modal .import-card');
   if (nc && sc) nc.scrollTop = sc;
 }
 
+// 切換某一筆是不是公款
+function setPub(r, pub) {
+  if (r.pub === pub) return;
+  const from = r.lid;
+  r.pub = pub;
+  placeRow(r, from);
+  r.on = rowOk(r) && !r.errs.length && !r.dup;
+}
+
 $('#modal').addEventListener('change', (ev) => {
   if (!imp) return;
   const t = ev.target;
   if (t.id === 'impAllAcc') {
-    if (!findAcc(t.value)) return;
-    for (const r of imp.rows) { r.accId = t.value; r.warns = r.warns.filter((m) => !m.startsWith('找不到付款方式')); }
-    renderImport(); toast(`付款方式都改成「${accName(t.value)}」`); return;
+    const name = t.value;
+    if (!name) return;
+    let miss = 0;
+    for (const r of imp.rows) {
+      if (!r.lid) continue;
+      const a = bookData(r.lid).accounts.find((x) => x.name === name);
+      if (!a) { miss++; continue; }
+      r.accId = a.id; r.warns = r.warns.filter((m) => !m.startsWith('找不到付款方式') && !m.startsWith('找不到末四碼'));
+    }
+    renderImport(); toast(`付款方式都改成「${name}」${miss ? `（${miss} 筆的帳本沒有這個付款方式，沒改）` : ''}`); return;
   }
   const r = imp.rows[Number(t.dataset.i)];
   if (!r || !t.dataset.imp) return;
@@ -2214,27 +2297,42 @@ $('#modal').addEventListener('change', (ev) => {
     r.catVal = t.value; r.catErr = ''; r.warns = r.warns.filter((m) => !m.includes('次分類'));
     if (!wasOk && rowOk(r) && !r.errs.length && !r.dup) r.on = true;
   }
-  if (t.dataset.imp === 'acc') { r.accId = t.value; r.warns = r.warns.filter((m) => !m.startsWith('找不到付款方式')); }
+  if (t.dataset.imp === 'acc') { r.accId = t.value; r.warns = r.warns.filter((m) => !m.startsWith('找不到付款方式') && !m.startsWith('找不到末四碼')); }
   renderImport();
 });
+
+// 存進某本帳本：目前看的這本用 save()；另一本直接寫進雲端（它也在背景同步）
+function addImported(lid, txs) {
+  if (lid === cloud.activeId) { data.txs.push(...txs); save(); return; }
+  const b = books.get(lid);
+  b.data.txs.push(...txs);
+  const ops = txs.map((t) => { b.synced.txs.set(t.id, JSON.stringify(t)); return ['set', txRef(lid, t.id), clean(t)]; });
+  commitOps(ops).catch((e) => {
+    console.error(e);
+    toast(e.code === 'permission-denied' ? '沒有權限修改這本帳本' : '上傳到雲端失敗，請檢查網路');
+  });
+}
 
 function doImport() {
   const rows = imp.rows.filter((r) => r.on && rowOk(r) && !r.errs.length);
   if (!rows.length) { toast('沒有勾選要匯入的記錄'); return; }
   const importId = 'imp_' + uid();
   const now = Date.now();
+  const groups = new Map();
   rows.forEach((r, k) => {
     const { categoryId, subCategoryId } = splitCat(r.catVal);
-    data.txs.push({
+    if (!groups.has(r.lid)) groups.set(r.lid, []);
+    groups.get(r.lid).push({
       id: uid() + k, type: 'expense', amount: r.amount, categoryId, subCategoryId, accountId: r.accId, toAccountId: null,
       date: r.date, note: r.note, createdAt: now + k, updatedAt: now + k, by: cloud.user.uid, byName: myName(), importId,
     });
   });
   const sum = sumAmt(rows);
-  save();
+  for (const [lid, txs] of groups) addImported(lid, txs);
+  const detail = groups.size > 1 || imp.fam ? `（${[...groups].map(([lid, txs]) => `${ledShort(lid)} ${txs.length} 筆`).join('、')}）` : '';
   closeLayer();
   render();
-  toast(`已匯入 ${rows.length} 筆，共 $${fmt(sum)}`);
+  toast(`已匯入 ${rows.length} 筆，共 $${fmt(sum)}${detail}`);
 }
 
 // 最近幾次匯入（可以整批刪掉）
@@ -2258,7 +2356,7 @@ async function downloadTemplate() {
   const wb = X.utils.book_new();
   const head = importHead(data);
   const main = X.utils.aoa_to_sheet([head]);
-  main['!cols'] = [{ wch: 12 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 30 }, { wch: 12 }].slice(0, head.length);
+  main['!cols'] = [{ wch: 12 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 30 }, { wch: 12 }, { wch: 12 }].slice(0, head.length);
   X.utils.book_append_sheet(wb, main, '明細');
   const cats = [['主分類', '次分類']];
   for (const c of data.categories.expense) { if (!c.subs.length) cats.push([c.name, '']); for (const s of c.subs) cats.push([c.name, s.name]); }
@@ -2274,6 +2372,7 @@ async function downloadTemplate() {
     ['4. 主分類、次分類：請用「分類清單」工作表裡的名稱；次分類可以空白。'],
     ['5. 付款方式：請用「付款方式」工作表裡的名稱；空白的話匯入時可以一次指定。'],
     ['   卡號末四碼（可不填）：填了會用它找對應的卡（主卡、附卡），比付款方式欄優先。'],
+    ...(hasFamilyLedger() ? [['   是否為公款（可不填）：填「是」會匯入家用帳本，空白會匯入個人帳本（跟現在看的是哪本帳本無關）。']] : []),
     ['6. 在小帳本「設定」→「匯入 Excel」上傳，預覽確認後才會存進帳本。'],
   ]);
   help['!cols'] = [{ wch: 70 }];
@@ -2576,6 +2675,19 @@ const actions = {
   'import-excel': () => $('#excelFile').click(),
   'excel-template': () => downloadTemplate(),
   'import-do': () => doImport(),
+  'import-pub': (el) => {
+    const r = imp?.rows[Number(el.dataset.i)];
+    if (!r) return;
+    setPub(r, !r.pub);
+    renderImport();
+  },
+  'import-pub-all': (el) => {
+    if (!imp) return;
+    const pub = !!el.dataset.pub;
+    for (const r of imp.rows) setPub(r, pub);
+    renderImport();
+    toast(pub ? '全部改成公款（家用帳本）' : '全部改成個人');
+  },
   'import-all': (el) => {
     if (!imp) return;
     for (const r of imp.rows) r.on = !!el.dataset.on && rowOk(r) && !r.errs.length;

@@ -511,6 +511,12 @@ button.row:active { background: var(--chip); }
 .imp-tip b { font-weight: 600; }
 .imp-tip .bad { color: var(--neg); }
 .imp-tip .dup { color: #b06a00; }
+/* 匯入：每筆要放個人或家用帳本（是否為公款） */
+.has-led .imp-row { grid-template-areas: "chk note note amt" "chk date date led" "chk cat acc acc" "chk tip tip tip"; }
+.imp-led { grid-area: led; justify-self: end; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: #fff; font-size: 14.4px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; cursor: pointer; }
+.imp-led.pub { background: #fff3dc; border-color: #f0c574; color: #8a5a00; font-weight: 600; }
+.imp-per { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 15px; color: var(--text2); }
+.imp-led-hint { margin: 8px 2px 0; }
 @media (min-width: 960px) {
   .side-import { display: flex; order: 2; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; font-size: 18px; color: var(--text2); }
   .side-import svg { width: 24px; height: 24px; flex: none; }
@@ -524,6 +530,9 @@ button.row:active { background: var(--chip); }
   .imp-chk { align-self: center; padding-top: 0; }
   .imp-date { font-size: 15.6px; }
   .imp-note { font-weight: 500; }
+  .has-led .imp-cols, .has-led .imp-row { grid-template-columns: 30px 108px minmax(0, 1fr) 100px 104px 220px 150px; }
+  .has-led .imp-row { grid-template-areas: "chk date note amt led cat acc" ". tip tip tip tip tip tip"; }
+  .imp-led { justify-self: start; }
 }
 
 /* AI 分類 API */
