@@ -12,7 +12,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 const STORE_KEY = 'xiaozhangben:v1'; // 舊版（1.x）存在手機裡的資料
-const APP_VERSION = '2.6.1';
+const APP_VERSION = '2.7.0';
 // 1.2.0 起支出分類分成「主分類 + 次分類」，資料格式 version 2（舊資料自動轉換）。
 // 1.1.0 起只記支出。舊版的收入／轉帳記錄仍保留在資料與備份檔中，只是不顯示。
 
@@ -108,7 +108,10 @@ function normalize(d) {
   if (!d.categories.expense.every((c) => Array.isArray(c.subs))) { migrateFlat(d); migratedOnLoad = true; }
   return {
     version: 2,
-    accounts: d.accounts.map((a) => ({ id: String(a.id), name: String(a.name ?? ''), icon: a.icon || '👛', initial: Number(a.initial) || 0 })),
+    accounts: d.accounts.map((a) => ({
+      id: String(a.id), name: String(a.name ?? ''), icon: a.icon || '👛', initial: Number(a.initial) || 0,
+      ...(/^\d{4}$/.test(String(a.last4 ?? '')) ? { last4: String(a.last4) } : {}), // 信用卡末四碼（可不填）
+    })),
     categories: {
       expense: d.categories.expense.map((c) => ({
         id: String(c.id), name: String(c.name ?? ''), icon: c.icon || '❔',
@@ -799,7 +802,7 @@ function catOptions() {
 }
 const splitCat = (v) => { const [c, s] = String(v || '').split('|'); return { categoryId: c || null, subCategoryId: s || null }; };
 const catValue = (o) => (o?.categoryId ? (o.subCategoryId ? `${o.categoryId}|${o.subCategoryId}` : o.categoryId) : (data.categories.expense[0]?.id ?? ''));
-const accOpts = () => data.accounts.map((a) => ({ value: a.id, label: `${a.icon} ${a.name}` }));
+const accOpts = () => data.accounts.map((a) => ({ value: a.id, label: `${a.icon} ${a.name}${a.last4 ? `（${a.last4}）` : ''}` }));
 
 function editRecurring(r) {
   openForm({
@@ -1080,7 +1083,7 @@ function viewPayments() {
   return monthBar() + `<div class="rows">${data.accounts.map((a) =>
       `<button class="tx" data-action="edit-account" data-id="${esc(a.id)}">
         <span class="tx-icon">${esc(a.icon)}</span>
-        <span class="tx-main"><span class="tx-name">${esc(a.name)}</span><span class="tx-sub">本月 ${cnt.get(a.id) || 0} 筆</span></span>
+        <span class="tx-main"><span class="tx-name">${esc(a.name)}</span><span class="tx-sub">${a.last4 ? `末四碼 ${esc(a.last4)} · ` : ''}本月 ${cnt.get(a.id) || 0} 筆</span></span>
         <span class="tx-amt">$${fmt(sum.get(a.id) || 0)}</span>
       </button>`).join('')}</div>
     <button class="btn-add" data-action="add-account">＋ 新增付款方式</button>
@@ -1160,7 +1163,7 @@ function viewSettings() {
       ${importBatches().map((b) => `<div class="row member-row"><span class="tx-main"><span>${esc(new Date(b.at).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' }))} 匯入 ${b.n} 筆 · $${fmt(b.sum)}</span><span class="tx-sub">記錄日期 ${esc(md(b.from))}${b.to !== b.from ? ` ～ ${esc(md(b.to))}` : ''}</span></span>
         <button class="text-btn danger" data-action="import-undo" data-id="${esc(b.id)}">刪除這批</button></div>`).join('')}
     </div>
-    <p class="hint">Excel 第一列是欄位名稱：日期、金額、主分類、次分類、付款方式、備註。上傳後會先預覽，可以修改分類和付款方式，確認後才會存進目前這本帳本。匯錯了可以在這裡整批刪掉。</p>
+    <p class="hint">Excel 第一列是欄位名稱：日期、金額、主分類、次分類、付款方式、備註（信用卡可再加「卡號末四碼」，用來分辨主卡、附卡）。上傳後會先預覽，可以修改分類和付款方式，確認後才會存進目前這本帳本。匯錯了可以在這裡整批刪掉。</p>
     </section>
     <section class="group"><h2>資料備份（目前這本帳本）</h2><div class="rows">
       <button class="row" data-action="export-json"><span>匯出備份檔</span><span class="row-val">.json ›</span></button>
@@ -1481,7 +1484,7 @@ function openForm(opts) {
         `<option value="${esc(o.value)}"${o.value === (f.value ?? '') ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>`;
     }
     if (f.type === 'note') return `<p class="hint f-note">${esc(f.label)}</p>`;
-    return `<label class="f-row"><span>${esc(f.label)}</span><input id="f_${esc(f.key)}" type="text" inputmode="${f.type === 'number' ? 'decimal' : 'text'}"
+    return `<label class="f-row"><span>${esc(f.label)}</span><input id="f_${esc(f.key)}" type="text" inputmode="${f.type === 'number' ? 'decimal' : f.type === 'digits' ? 'numeric' : 'text'}"
       value="${esc(f.value ?? '')}" placeholder="${esc(f.placeholder || '')}" maxlength="${f.max || 20}" autocomplete="off"></label>`;
   };
   $('#modal').innerHTML = `<div class="modal-card" role="dialog" aria-modal="true" aria-label="${esc(opts.title)}">
@@ -1501,12 +1504,18 @@ function editAccount(acc) {
     title: acc ? '編輯付款方式' : '新增付款方式',
     fields: [
       { key: 'name', label: '名稱', value: acc?.name ?? '', placeholder: '例如：悠遊卡、LINE Pay、玉山卡' },
+      { key: 'last4', label: '卡號末四碼', type: 'digits', value: acc?.last4 ?? '', placeholder: '信用卡才要填，例如 1234', max: 4 },
+      { key: 'note', type: 'note', label: '主卡、附卡請分開新增，各自填末四碼（例如「國泰卡・爸」1234、「國泰卡・媽」5678），匯入信用卡帳單時就能分辨是誰刷的。' },
       { key: 'icon', label: '圖示', type: 'emoji', value: acc?.icon ?? '👛' },
     ],
     onSave: (v) => {
       if (!v.name) { toast('請輸入名稱'); return false; }
-      if (acc) Object.assign(acc, { name: v.name, icon: v.icon });
-      else data.accounts.push({ id: uid(), name: v.name, icon: v.icon, initial: 0 });
+      const last4 = v.last4.replace(/\s/g, '');
+      if (last4 && !/^\d{4}$/.test(last4)) { toast('末四碼請填 4 個數字'); return false; }
+      const same = last4 && data.accounts.find((a) => a !== acc && a.last4 === last4);
+      if (same) { toast(`末四碼 ${last4} 已經是「${same.name}」的了`); return false; }
+      if (acc) { Object.assign(acc, { name: v.name, icon: v.icon }); if (last4) acc.last4 = last4; else delete acc.last4; }
+      else data.accounts.push({ id: uid(), name: v.name, icon: v.icon, initial: 0, ...(last4 ? { last4 } : {}) });
       save(); render(); toast('已儲存');
     },
     onDelete: acc ? async () => {
@@ -1871,17 +1880,30 @@ function newApiKey() {
   return btoa(String.fromCharCode(...a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 const IMPORT_HEAD = ['日期', '金額', '主分類', '次分類', '付款方式', '備註'];
-const cardAccName = (d) => (d.accounts.find((a) => a.name.includes('信用卡')) || d.accounts[0])?.name || '信用卡';
+// 有填末四碼的卡時，Excel 多一欄「卡號末四碼」
+const importHead = (d) => (d.accounts.some((a) => a.last4) ? [...IMPORT_HEAD, '卡號末四碼'] : IMPORT_HEAD);
+const cardAccName = (d) => (d.accounts.find((a) => a.name.includes('信用卡')) || d.accounts.find((a) => a.last4) || d.accounts[0])?.name || '信用卡';
+const cardAccs = (d) => d.accounts.filter((a) => a.last4);
+// 給 AI 的「付款方式」填法：有填末四碼的卡，依帳單上每筆的卡號末四碼對應
+function accRule(d) {
+  const cards = cardAccs(d);
+  if (!cards.length) return `付款方式：${cardAccName(d)}`;
+  return `付款方式：依帳單上每筆消費的「卡號末四碼」填對應的付款方式名稱（${cards.map((a) => `${a.last4} → ${a.name}`).join('；')}）；看不出是哪張卡的填「${cards[0].name}」
+   - 卡號末四碼：帳單上這筆消費的卡號末四碼（4 個數字），小帳本會用它再確認一次是哪張卡`;
+}
 function apiPayload(d, meta) {
   return {
     app: '小帳本',
     ledger: meta?.type === 'family' ? (meta.name || '家用') : '個人',
-    excelColumns: IMPORT_HEAD,
+    excelColumns: importHead(d),
     categories: d.categories.expense.map((c) => ({ name: c.name, subs: c.subs.map((s) => s.name) })),
     accounts: d.accounts.map((a) => a.name),
+    cards: cardAccs(d).map((a) => ({ account: a.name, last4: a.last4 })),
     notes: [
       '主分類請用 categories 裡的 name；次分類請用該主分類 subs 裡的名稱，沒有適合的可以空白',
-      `付款方式請用 accounts 裡的名稱（信用卡帳單填「${cardAccName(d)}」）`,
+      cardAccs(d).length
+        ? '付款方式請用 accounts 裡的名稱；信用卡帳單依每筆消費的卡號末四碼對應 cards 裡的 account，並多一欄「卡號末四碼」填這 4 個數字'
+        : `付款方式請用 accounts 裡的名稱（信用卡帳單填「${cardAccName(d)}」）`,
       '日期格式 YYYY/MM/DD；金額填正數（新台幣）；退款、繳款、利息不是消費，不要放進明細',
     ],
   };
@@ -1950,15 +1972,15 @@ function aiPrompt() {
 【小帳本的分類清單】（主分類：次分類）
 ${cats}
 
-【付款方式】${data.accounts.map((a) => a.name).join('、')}
+【付款方式】${data.accounts.map((a) => a.last4 ? `${a.name}（卡號末四碼 ${a.last4}）` : a.name).join('、')}
 
 【要做的事】
 1. 讀我提供的信用卡帳單，把每一筆消費判斷成上面清單裡的「主分類」和「次分類」。
-2. 產生 Excel（.xlsx），只要一個工作表，第一列欄位名稱固定是：${IMPORT_HEAD.join('、')}
+2. 產生 Excel（.xlsx），只要一個工作表，第一列欄位名稱固定是：${importHead(data).join('、')}
    - 日期：YYYY/MM/DD（帳單上的消費日）
    - 金額：正數，新台幣（外幣消費用帳單上的台幣金額）
    - 主分類、次分類：只能用上面清單裡的名稱；沒有適合的次分類就空白
-   - 付款方式：${cardAccName(data)}
+   - ${accRule(data)}
    - 備註：商店名稱或消費說明
    - 退款、繳款、利息、年費折抵等不是一般消費的項目不要放進去，另外列出來給我看
 3. 如果你不能直接產生 .xlsx 檔，就用上面的欄位輸出一個表格（或 CSV 文字），我會自己貼到 Excel 或 Google 試算表。
@@ -1985,6 +2007,7 @@ const IMPORT_COLS = {
   cat: ['主分類', '分類', '類別'],
   acc: ['付款方式', '帳戶', '付款'],
   note: ['備註', '說明', '摘要', '消費明細', '商店', '商店名稱', '項目'],
+  card: ['卡號末四碼', '末四碼', '卡號', '卡號後四碼', '後四碼', '卡片末四碼'],
 };
 let imp = null; // 匯入預覽中的資料 { rows, fileName }
 
@@ -2026,11 +2049,22 @@ function resolveCat(mainName, subName) {
   if (!s) return { val: c.id, warn: `「${c.name}」沒有次分類「${sn}」，先不選次分類` };
   return { val: `${c.id}|${s.id}` };
 }
-function resolveAcc(name, defId) {
+// 卡號欄可能是「1234」「****-****-****-1234」「4311********1234」，取最後 4 個數字
+const last4Of = (v) => (String(v ?? '').replace(/\s/g, '').match(/(\d{4})\D*$/) || [])[1] || '';
+function resolveAcc(name, defId, card) {
   const n = String(name ?? '').trim();
-  if (!n) return { id: defId };
+  const c4 = last4Of(card);
+  if (c4) {
+    const byCard = data.accounts.find((a) => a.last4 === c4);
+    if (byCard) return { id: byCard.id };
+  }
+  const miss = c4 ? `找不到末四碼 ${c4} 的付款方式，` : '';
+  if (!n) return { id: defId, ...(miss ? { warn: `${miss}先用「${accName(defId)}」` } : {}) };
   const exact = data.accounts.find((a) => a.name === n);
-  if (exact) return { id: exact.id };
+  if (exact) return { id: exact.id, ...(miss ? { warn: `${miss}先用付款方式欄的「${n}」` } : {}) };
+  const n4 = last4Of(n);
+  const byName4 = n4 && data.accounts.find((a) => a.last4 === n4);
+  if (byName4) return { id: byName4.id };
   const near = data.accounts.filter((a) => a.name && (n.includes(a.name) || a.name.includes(n)));
   if (near.length === 1) return { id: near[0].id };
   return { id: defId, warn: `找不到付款方式「${n}」，先用「${accName(defId)}」` };
@@ -2091,7 +2125,7 @@ async function startImport(file) {
     const date = parseImportDate(cell(r, 'date'), X);
     const amount = parseImportAmount(cell(r, 'amount'));
     const cat = resolveCat(cell(r, 'cat'), cell(r, 'sub'));
-    const acc = resolveAcc(cell(r, 'acc'), defAcc);
+    const acc = resolveAcc(cell(r, 'acc'), defAcc, cell(r, 'card'));
     const errs = [];
     if (!date) errs.push(`日期看不懂「${String(cell(r, 'date') ?? '')}」`);
     if (!(amount > 0)) errs.push(amount < 0 ? '金額是負的（退款？）預設不匯入，要記請自己在 App 處理' : `金額看不懂「${String(cell(r, 'amount') ?? '')}」`);
@@ -2222,14 +2256,15 @@ async function downloadTemplate() {
   let X;
   try { X = await loadXLSX(); } catch { notice('下載失敗', '需要網路才能產生 Excel 範本，請連上網路再試一次。'); return; }
   const wb = X.utils.book_new();
-  const main = X.utils.aoa_to_sheet([['日期', '金額', '主分類', '次分類', '付款方式', '備註']]);
-  main['!cols'] = [{ wch: 12 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 30 }];
+  const head = importHead(data);
+  const main = X.utils.aoa_to_sheet([head]);
+  main['!cols'] = [{ wch: 12 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 30 }, { wch: 12 }].slice(0, head.length);
   X.utils.book_append_sheet(wb, main, '明細');
   const cats = [['主分類', '次分類']];
   for (const c of data.categories.expense) { if (!c.subs.length) cats.push([c.name, '']); for (const s of c.subs) cats.push([c.name, s.name]); }
   const cs = X.utils.aoa_to_sheet(cats); cs['!cols'] = [{ wch: 12 }, { wch: 14 }];
   X.utils.book_append_sheet(wb, cs, '分類清單');
-  const as = X.utils.aoa_to_sheet([['付款方式'], ...data.accounts.map((a) => [a.name])]); as['!cols'] = [{ wch: 14 }];
+  const as = X.utils.aoa_to_sheet([['付款方式', '卡號末四碼'], ...data.accounts.map((a) => [a.name, a.last4 || ''])]); as['!cols'] = [{ wch: 14 }, { wch: 12 }];
   X.utils.book_append_sheet(wb, as, '付款方式');
   const help = X.utils.aoa_to_sheet([
     ['小帳本 Excel 匯入說明'], [''],
@@ -2238,6 +2273,7 @@ async function downloadTemplate() {
     ['3. 金額：正數，不用加 $ 或逗號也可以。'],
     ['4. 主分類、次分類：請用「分類清單」工作表裡的名稱；次分類可以空白。'],
     ['5. 付款方式：請用「付款方式」工作表裡的名稱；空白的話匯入時可以一次指定。'],
+    ['   卡號末四碼（可不填）：填了會用它找對應的卡（主卡、附卡），比付款方式欄優先。'],
     ['6. 在小帳本「設定」→「匯入 Excel」上傳，預覽確認後才會存進帳本。'],
   ]);
   help['!cols'] = [{ wch: 70 }];
